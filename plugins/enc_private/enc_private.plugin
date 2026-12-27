@@ -16,7 +16,7 @@ __id__ = "enc_private"
 __name__ = "ENC — Private Messages"
 __description__ = "Encrypt outgoing messages and decrypt incoming ENC:v1 messages."
 __author__ = "ENC"
-__version__ = "0.6.0"
+__version__ = "0.6.1"
 __icon__ = "exteraPlugins/1"
 __app_version__ = ">=12.5.1"
 __sdk_version__ = ">=1.4.4.3"
@@ -119,7 +119,7 @@ def decrypt_update_object(update):
         if isinstance(message_value, str):
             plaintext = decrypt_message(message_value)
             if plaintext is not None:
-                return assign_field(update, "message", plaintext)
+                return assign_field(update, "message", "🔓 " + plaintext)
             return False
 
         # New-message update variants store a TLRPC.Message object.
@@ -128,7 +128,7 @@ def decrypt_update_object(update):
             if isinstance(text_value, str):
                 plaintext = decrypt_message(text_value)
                 if plaintext is not None:
-                    return assign_field(message_value, "message", plaintext)
+                    return assign_field(message_value, "message", "🔓 " + plaintext)
 
     except Exception:
         return False
@@ -151,7 +151,7 @@ class ENCPlugin(BasePlugin):
         self.add_hook("TL_updates")
         self.add_hook("TL_updatesCombined")
 
-        self.logger.info("ENC v0.6.0 loaded")
+        self.logger.info("ENC v0.6.1 loaded")
 
     def on_send_message_hook(self, account, params):
         message = getattr(params, "message", None)
