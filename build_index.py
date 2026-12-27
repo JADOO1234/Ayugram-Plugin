@@ -20,7 +20,7 @@ index = {
         "name": "ENC — Private Messages",
         "description": "Experimental ENC-prefixed message encryption and decryption.",
         "author": "ENC plugin contributors",
-        "version": "0.5.1",
+        "version": "0.6.0",
         "icon": "exteraPlugins/1",
         "app_version": ">=12.5.1",
         "sdk_version": ">=1.4.4.3",
