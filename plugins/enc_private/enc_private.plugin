@@ -1,0 +1,199 @@
+# ENC for AyuGram Full / exteraGram-compatible plugin SDK
+# Prototype: text encryption/decryption hooks only.
+# No composer button or decrypted-message badge is implemented yet.
+
+import base64
+import hashlib
+import os
+
+from base_plugin import BasePlugin, HookResult, HookStrategy
+from ui.settings import Header, Input, Switch, Text
+
+from javax.crypto import Cipher
+from javax.crypto.spec import GCMParameterSpec, SecretKeySpec
+
+
+__id__ = "enc_private"
+__name__ = "ENC — Private Messages"
+__description__ = "Prototype: encrypt/decrypt ENC-prefixed text between people using the same locally configured secret."
+__author__ = "ENC plugin contributors"
+__version__ = "0.2.0"
+__icon__ = "exteraPlugins/1"
+__app_version__ = ">=12.5.1"
+__sdk_version__ = ">=1.4.4.3"
+__category__ = ["chats", "privacy"]
+
+TRIGGER = "ENC> "
+WIRE_PREFIX = "ENC:v1:"
+KDF_ROUNDS = 150_000
+SALT_LEN = 16
+NONCE_LEN = 12
+TAG_BITS = 128
+
+
+def _derive_key(passphrase: str, salt: bytes) -> bytes:
+    return hashlib.pbkdf2_hmac(
+        "sha256",
+        passphrase.encode("utf-8"),
+        salt,
+        KDF_ROUNDS,
+        dklen=32,
+    )
+
+
+def _encrypt(plain_text: str, passphrase: str) -> str:
+    salt = os.urandom(SALT_LEN)
+    nonce = os.urandom(NONCE_LEN)
+    key = _derive_key(passphrase, salt)
+
+    cipher = Cipher.getInstance("AES/GCM/NoPadding")
+    secret_key = SecretKeySpec(key, "AES")
+    params = GCMParameterSpec(TAG_BITS, nonce)
+    cipher.init(Cipher.ENCRYPT_MODE, secret_key, params)
+
+    encrypted = cipher.doFinal(plain_text.encode("utf-8"))
+    payload = salt + nonce + bytes(encrypted)
+    return WIRE_PREFIX + base64.b64encode(payload).decode("ascii")
+
+
+def _decrypt(cipher_text: str, passphrase: str):
+    if not isinstance(cipher_text, str) or not cipher_text.startswith(WIRE_PREFIX):
+        return None
+
+    try:
+        payload = base64.b64decode(cipher_text[len(WIRE_PREFIX):], validate=True)
+        if len(payload) < SALT_LEN + NONCE_LEN + 16:
+            return None
+
+        salt = payload[:SALT_LEN]
+        nonce = payload[SALT_LEN:SALT_LEN + NONCE_LEN]
+        encrypted = payload[SALT_LEN + NONCE_LEN:]
+        key = _derive_key(passphrase, salt)
+
+        cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        secret_key = SecretKeySpec(key, "AES")
+        params = GCMParameterSpec(TAG_BITS, nonce)
+        cipher.init(Cipher.DECRYPT_MODE, secret_key, params)
+
+        plain = cipher.doFinal(encrypted)
+        return bytes(plain).decode("utf-8")
+    except Exception:
+        return None
+
+
+class ENCPlugin(BasePlugin):
+    def on_plugin_load(self):
+        self.add_on_send_message_hook()
+        for name in (
+            "TL_updateNewMessage",
+            "TL_updateNewChannelMessage",
+            "TL_updateShortMessage",
+            "TL_updateShortChatMessage",
+            "TL_updates",
+            "TL_updatesCombined",
+        ):
+            self.add_hook(name)
+        self.logger.info("ENC prototype 0.2.0 loaded")
+
+    def create_settings(self):
+        return [
+            Header(text="ENC — Private Messages"),
+            Switch(key="enabled", text="Enable ENC", default=True),
+            Input(
+                key="shared_secret",
+                text="Shared secret",
+                default="",
+                subtext="Enter the same long random secret on both devices. Do not publish it in the Git repository.",
+            ),
+            Text(
+                text="How to encrypt",
+                subtext="Start a message with ENC> (then a space and your text).",
+                icon="msg_info",
+            ),
+            Text(
+                text="Prototype limitations",
+                subtext="Automatic update decryption is experimental. No send-button toggle or translucent decrypted badge is included.",
+                icon="msg_info",
+            ),
+        ]
+
+    def _secret(self):
+        value = self.get_setting("shared_secret", "")
+        return value.strip() if isinstance(value, str) else ""
+
+    def on_send_message_hook(self, account: int, params):
+        if not self.get_setting("enabled", True):
+            return HookResult()
+
+        message = getattr(params, "message", None)
+        if not isinstance(message, str) or not message.startswith(TRIGGER):
+            return HookResult()
+
+        secret = self._secret()
+        if len(secret) < 20:
+            self.logger.warning("ENC not sent: configure a shared secret of at least 20 characters")
+            return HookResult()
+
+        plain = message[len(TRIGGER):]
+        if not plain:
+            return HookResult()
+
+        try:
+            params.message = _encrypt(plain, secret)
+            return HookResult(strategy=HookStrategy.MODIFY, params=params)
+        except Exception:
+            self.logger.exception("ENC encryption failed")
+            return HookResult()
+
+    def _process_one_update(self, update, secret):
+        if update is None:
+            return False
+
+        msg_obj = getattr(update, "message", None)
+        if msg_obj is not None and not isinstance(msg_obj, str):
+            raw = getattr(msg_obj, "message", None)
+            if isinstance(raw, str) and raw.startswith(WIRE_PREFIX):
+                plain = _decrypt(raw, secret)
+                if plain is not None:
+                    msg_obj.message = plain
+                    return True
+
+        raw = getattr(update, "message", None)
+        if isinstance(raw, str) and raw.startswith(WIRE_PREFIX):
+            plain = _decrypt(raw, secret)
+            if plain is not None:
+                update.message = plain
+                return True
+        return False
+
+    def on_update_hook(self, update_name: str, account: int, update):
+        if not self.get_setting("enabled", True):
+            return HookResult()
+        secret = self._secret()
+        if len(secret) < 20:
+            return HookResult()
+        try:
+            if self._process_one_update(update, secret):
+                return HookResult(strategy=HookStrategy.MODIFY, update=update)
+        except Exception:
+            self.logger.exception("ENC incoming update processing failed")
+        return HookResult()
+
+    def on_updates_hook(self, container_name: str, account: int, updates):
+        if not self.get_setting("enabled", True):
+            return HookResult()
+        secret = self._secret()
+        if len(secret) < 20:
+            return HookResult()
+        changed = False
+        try:
+            items = getattr(updates, "updates", None)
+            if items is not None:
+                for item in items:
+                    if self._process_one_update(item, secret):
+                        changed = True
+        except Exception:
+            self.logger.exception("ENC updates-container processing failed")
+        if changed:
+            return HookResult(strategy=HookStrategy.MODIFY, updates=updates)
+        return HookResult()
