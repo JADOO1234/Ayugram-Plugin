@@ -1,0 +1,27 @@
+{
+  "schema": 1,
+  "name": "ENC Private Plugin Repository",
+  "description": "Experimental ENC message encryption plugin for AyuGram Full / exteraGram-compatible builds.",
+  "author": "ENC plugin contributors",
+  "homepage": "https://github.com/REPLACE_WITH_YOUR_USERNAME/enc-ayugram-plugin",
+  "plugins": [
+    {
+      "id": "enc_private",
+      "name": "ENC — Private Messages",
+      "description": "Experimental ENC-prefixed message encryption and decryption.",
+      "author": "ENC plugin contributors",
+      "version": "0.2.0",
+      "icon": "exteraPlugins/1",
+      "app_version": ">=12.5.1",
+      "sdk_version": ">=1.4.4.3",
+      "category": [
+        "chats",
+        "privacy"
+      ],
+      "file": "plugins/enc_private/enc_private.plugin",
+      "sha256": "029ae85de4334c9472d35737ec416afb458016b9fbc5334514aaa3e638753c98",
+      "size": 6843,
+      "updated_at": "2026-12-27T00:00:00Z"
+    }
+  ]
+}
