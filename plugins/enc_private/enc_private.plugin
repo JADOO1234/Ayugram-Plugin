@@ -1,26 +1,308 @@
+
+import base64
+import hashlib
+import os
+
 from base_plugin import BasePlugin, HookResult, HookStrategy
+from ui.settings import Header, Input, Switch, Text
+
+from javax.crypto import Cipher
+from javax.crypto.spec import GCMParameterSpec, SecretKeySpec
+
 
 __id__ = "enc_private"
-__name__ = "ENC Test"
-__description__ = "Tests outgoing message interception"
+__name__ = "ENC — Private Messages"
+__description__ = "Experimental encrypted messaging"
 __author__ = "ENC"
-__version__ = "0.3.0"
+__version__ = "0.4.0"
+__icon__ = "exteraPlugins/1"
 __app_version__ = ">=12.5.1"
 __sdk_version__ = ">=1.4.4.3"
+__category__ = ["chats", "privacy"]
+
+
+TRIGGER = "ENC> "
+PREFIX = "ENC:v1:"
+
+SALT_SIZE = 16
+NONCE_SIZE = 12
+ITERATIONS = 150000
+TAG_BITS = 128
+
+
+def derive_key(secret, salt):
+    return hashlib.pbkdf2_hmac(
+        "sha256",
+        secret.encode("utf-8"),
+        salt,
+        ITERATIONS,
+        dklen=32
+    )
+
+
+def encrypt_message(message, secret):
+    salt = os.urandom(SALT_SIZE)
+    nonce = os.urandom(NONCE_SIZE)
+
+    key = derive_key(secret, salt)
+
+    cipher = Cipher.getInstance("AES/GCM/NoPadding")
+
+    secret_key = SecretKeySpec(key, "AES")
+    parameters = GCMParameterSpec(TAG_BITS, nonce)
+
+    cipher.init(Cipher.ENCRYPT_MODE, secret_key, parameters)
+
+    encrypted = cipher.doFinal(message.encode("utf-8"))
+
+    payload = salt + nonce + bytes(encrypted)
+
+    return PREFIX + base64.b64encode(payload).decode("ascii")
+
+
+def decrypt_message(message, secret):
+    if not isinstance(message, str):
+        return None
+
+    if not message.startswith(PREFIX):
+        return None
+
+    try:
+        payload = base64.b64decode(
+            message[len(PREFIX):],
+            validate=True
+        )
+
+        minimum = SALT_SIZE + NONCE_SIZE + 16
+
+        if len(payload) < minimum:
+            return None
+
+        salt = payload[:SALT_SIZE]
+        nonce = payload[SALT_SIZE:SALT_SIZE + NONCE_SIZE]
+        encrypted = payload[SALT_SIZE + NONCE_SIZE:]
+
+        key = derive_key(secret, salt)
+
+        cipher = Cipher.getInstance("AES/GCM/NoPadding")
+
+        secret_key = SecretKeySpec(key, "AES")
+        parameters = GCMParameterSpec(TAG_BITS, nonce)
+
+        cipher.init(Cipher.DECRYPT_MODE, secret_key, parameters)
+
+        plain = cipher.doFinal(encrypted)
+
+        return bytes(plain).decode("utf-8")
+
+    except Exception:
+        return None
+
 
 class ENCPlugin(BasePlugin):
+
     def on_plugin_load(self):
         self.add_on_send_message_hook()
-        self.logger.info("ENC TEST LOADED")
+
+        self.add_hook("TL_updateNewMessage")
+        self.add_hook("TL_updateNewChannelMessage")
+        self.add_hook("TL_updateShortMessage")
+        self.add_hook("TL_updateShortChatMessage")
+        self.add_hook("TL_updates")
+        self.add_hook("TL_updatesCombined")
+
+        self.logger.info("ENC v0.4.0 loaded")
+
+    def create_settings(self):
+        return [
+            Header(text="ENC Settings"),
+
+            Switch(
+                key="enabled",
+                text="Enable ENC",
+                default=True
+            ),
+
+            Input(
+                key="shared_secret",
+                text="Shared secret",
+                default="",
+                subtext="Enter the same long random secret on both devices."
+            ),
+
+            Text(
+                text="How to send",
+                subtext="Start your message with ENC> followed by a space."
+            ),
+
+            Text(
+                text="Version 0.4.0",
+                subtext="Experimental encryption and incoming decryption."
+            )
+        ]
+
+    def get_secret(self):
+        secret = self.get_setting("shared_secret", "")
+
+        if not isinstance(secret, str):
+            return ""
+
+        return secret.strip()
+
+    def is_enabled(self):
+        return self.get_setting("enabled", True)
+
+    # OUTGOING MESSAGE
 
     def on_send_message_hook(self, account, params):
+
+        if not self.is_enabled():
+            return HookResult()
+
         message = getattr(params, "message", None)
 
-        if isinstance(message, str) and message.startswith("ENC> "):
-            params.message = "[ENC HOOK WORKS]"
+        if not isinstance(message, str):
+            return HookResult()
+
+        if not message.startswith(TRIGGER):
+            return HookResult()
+
+        secret = self.get_secret()
+
+        if len(secret) < 20:
+            self.logger.warning(
+                "ENC: Configure a shared secret of at least 20 characters"
+            )
+            return HookResult()
+
+        plaintext = message[len(TRIGGER):]
+
+        if not plaintext:
+            return HookResult()
+
+        try:
+            encrypted = encrypt_message(plaintext, secret)
+
+            params.message = encrypted
+
+            self.logger.info("ENC: outgoing encryption successful")
+
             return HookResult(
                 strategy=HookStrategy.MODIFY,
                 params=params
             )
+
+        except Exception:
+            self.logger.exception("ENC: outgoing encryption failed")
+            return HookResult()
+
+    # INCOMING MESSAGE
+
+    def decrypt_object(self, obj, secret):
+
+        if obj is None:
+            return False
+
+        raw = getattr(obj, "message", None)
+
+        if not isinstance(raw, str):
+            return False
+
+        if not raw.startswith(PREFIX):
+            return False
+
+        plaintext = decrypt_message(raw, secret)
+
+        if plaintext is None:
+            return False
+
+        obj.message = plaintext
+
+        return True
+
+    def on_update_hook(self, update_name, account, update):
+
+        if not self.is_enabled():
+            return HookResult()
+
+        secret = self.get_secret()
+
+        if len(secret) < 20:
+            return HookResult()
+
+        try:
+            # Normal Telegram message object
+            message_obj = getattr(update, "message", None)
+
+            if message_obj is not None and not isinstance(message_obj, str):
+                if self.decrypt_object(message_obj, secret):
+                    self.logger.info("ENC: incoming message decrypted")
+
+                    return HookResult(
+                        strategy=HookStrategy.MODIFY,
+                        update=update
+                    )
+
+            # Short Telegram update containing a string
+            if isinstance(message_obj, str):
+                plaintext = decrypt_message(message_obj, secret)
+
+                if plaintext is not None:
+                    update.message = plaintext
+
+                    self.logger.info("ENC: short update decrypted")
+
+                    return HookResult(
+                        strategy=HookStrategy.MODIFY,
+                        update=update
+                    )
+
+        except Exception:
+            self.logger.exception("ENC: incoming update failed")
+
+        return HookResult()
+
+    # BATCH UPDATES
+
+    def on_updates_hook(self, container_name, account, updates):
+
+        if not self.is_enabled():
+            return HookResult()
+
+        secret = self.get_secret()
+
+        if len(secret) < 20:
+            return HookResult()
+
+        changed = False
+
+        try:
+            items = getattr(updates, "updates", None)
+
+            if items is not None:
+                for item in items:
+                    message_obj = getattr(item, "message", None)
+
+                    if message_obj is not None and not isinstance(message_obj, str):
+                        if self.decrypt_object(message_obj, secret):
+                            changed = True
+
+                    elif isinstance(message_obj, str):
+                        plaintext = decrypt_message(message_obj, secret)
+
+                        if plaintext is not None:
+                            item.message = plaintext
+                            changed = True
+
+            if changed:
+                self.logger.info("ENC: batch messages decrypted")
+
+                return HookResult(
+                    strategy=HookStrategy.MODIFY,
+                    updates=updates
+                )
+
+        except Exception:
+            self.logger.exception("ENC: batch decryption failed")
 
         return HookResult()
