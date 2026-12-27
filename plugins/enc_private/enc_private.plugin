@@ -11,16 +11,16 @@ from javax.crypto.spec import GCMParameterSpec, SecretKeySpec
 
 __id__ = "enc_private"
 __name__ = "ENC — Private Messages"
-__description__ = "Hardcoded-key encrypted messaging"
+__description__ = "Encrypted messaging with incoming hook diagnostics"
 __author__ = "ENC"
-__version__ = "0.5.0"
+__version__ = "0.5.1"
 __icon__ = "exteraPlugins/1"
 __app_version__ = ">=12.5.1"
 __sdk_version__ = ">=1.4.4.3"
 __category__ = ["chats", "privacy"]
 
 
-# HARD-CODED SHARED KEY
+# Hardcoded shared secret
 SECRET = "Tarbuj-Gaffy"
 
 TRIGGER = "ENC> "
@@ -109,9 +109,9 @@ class ENCPlugin(BasePlugin):
         self.add_hook("TL_updates")
         self.add_hook("TL_updatesCombined")
 
-        self.logger.info("ENC v0.5.0 loaded")
+        self.logger.info("ENC v0.5.1 loaded")
 
-    # OUTGOING
+    # OUTGOING ENCRYPTION
 
     def on_send_message_hook(self, account, params):
 
@@ -133,7 +133,7 @@ class ENCPlugin(BasePlugin):
 
             params.message = ciphertext
 
-            self.logger.info("ENC: MESSAGE ENCRYPTED")
+            self.logger.info("ENC: outgoing encryption successful")
 
             return HookResult(
                 strategy=HookStrategy.MODIFY,
@@ -141,99 +141,47 @@ class ENCPlugin(BasePlugin):
             )
 
         except Exception:
-            self.logger.exception("ENC: ENCRYPTION ERROR")
+            self.logger.exception("ENC: outgoing encryption failed")
             return HookResult()
 
-    # INCOMING
-
-    def decrypt_object(self, obj):
-
-        if obj is None:
-            return False
-
-        raw = getattr(obj, "message", None)
-
-        if not isinstance(raw, str):
-            return False
-
-        if not raw.startswith(PREFIX):
-            return False
-
-        plaintext = decrypt_message(raw)
-
-        if plaintext is None:
-            return False
-
-        obj.message = plaintext
-
-        return True
+    # INCOMING UPDATE DIAGNOSTICS
 
     def on_update_hook(self, update_name, account, update):
 
+        self.logger.info(
+            "ENC INCOMING HOOK: %s",
+            update_name
+        )
+
         try:
-            message_obj = getattr(update, "message", None)
-
-            if message_obj is not None and not isinstance(message_obj, str):
-
-                if self.decrypt_object(message_obj):
-                    self.logger.info("ENC: MESSAGE DECRYPTED")
-
-                    return HookResult(
-                        strategy=HookStrategy.MODIFY,
-                        update=update
-                    )
-
-            elif isinstance(message_obj, str):
-
-                plaintext = decrypt_message(message_obj)
-
-                if plaintext is not None:
-                    update.message = plaintext
-
-                    return HookResult(
-                        strategy=HookStrategy.MODIFY,
-                        update=update
-                    )
+            self.logger.dump(
+                update,
+                "ENC UPDATE STRUCTURE",
+                depth=4
+            )
 
         except Exception:
-            self.logger.exception("ENC: DECRYPTION ERROR")
+            self.logger.exception("ENC: update dump failed")
 
         return HookResult()
 
-    # BATCH UPDATES
+    # BATCH UPDATE DIAGNOSTICS
 
     def on_updates_hook(self, container_name, account, updates):
 
-        changed = False
+        self.logger.info(
+            "ENC BATCH HOOK: %s",
+            container_name
+        )
 
         try:
-            items = getattr(updates, "updates", None)
-
-            if items is not None:
-                for item in items:
-
-                    message_obj = getattr(item, "message", None)
-
-                    if message_obj is not None and not isinstance(message_obj, str):
-
-                        if self.decrypt_object(message_obj):
-                            changed = True
-
-                    elif isinstance(message_obj, str):
-
-                        plaintext = decrypt_message(message_obj)
-
-                        if plaintext is not None:
-                            item.message = plaintext
-                            changed = True
-
-            if changed:
-                return HookResult(
-                    strategy=HookStrategy.MODIFY,
-                    updates=updates
-                )
+            self.logger.dump(
+                updates,
+                "ENC UPDATES STRUCTURE",
+                depth=4
+            )
 
         except Exception:
-            self.logger.exception("ENC: BATCH DECRYPTION ERROR")
+            self.logger.exception("ENC: batch dump failed")
 
         return HookResult()
