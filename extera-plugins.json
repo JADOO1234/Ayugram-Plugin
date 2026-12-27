@@ -19,9 +19,9 @@
         "privacy"
       ],
       "file": "plugins/enc_private/enc_private.plugin",
-      "sha256": "7c9947acd97ac00f718c9081db9c142dcf281562128c0424fe39e902a65c2e95",
-      "size": 780,
-      "updated_at": "2026-12-27T11:10:25Z"
+      "sha256": "18881031d6e2c1267d46df30e4e820498dbc48175bc2328f9912a3611b4e6775",
+      "size": 7841,
+      "updated_at": "2026-12-27T11:10:46Z"
     }
   ]
 }
