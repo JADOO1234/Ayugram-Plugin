@@ -10,7 +10,7 @@
       "name": "ENC — Private Messages",
       "description": "Experimental ENC-prefixed message encryption and decryption.",
       "author": "ENC plugin contributors",
-      "version": "0.5.1",
+      "version": "0.6.0",
       "icon": "exteraPlugins/1",
       "app_version": ">=12.5.1",
       "sdk_version": ">=1.4.4.3",
@@ -21,7 +21,7 @@
       "file": "plugins/enc_private/enc_private.plugin",
       "sha256": "fe2e44eda2956fbf501aad6522a119451ba5736de4968e3fe3927159418bccf4",
       "size": 6223,
-      "updated_at": "2026-12-27T11:39:42Z"
+      "updated_at": "2026-12-27T11:40:07Z"
     }
   ]
 }
